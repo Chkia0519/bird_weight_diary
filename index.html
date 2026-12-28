@@ -20,9 +20,9 @@
   }
   *, *::before, *::after { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); line-height: 1.5; }
-  button, input, textarea { font: inherit; }
+  button, input, textarea, select { font: inherit; }
   button { cursor: pointer; touch-action: manipulation; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #ad5872; outline-offset: 3px; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid #ad5872; outline-offset: 3px; }
   [hidden] { display: none !important; }
   h1, h2, h3, p { margin: 0; }
   .shell { width: min(100%, 730px); margin: auto; padding: 0 22px calc(32px + env(safe-area-inset-bottom)); }
@@ -88,7 +88,7 @@
   dialog::backdrop { background: #2e1b24a6; }
   form { display: grid; gap: 13px; }
   label { font-weight: 700; display: grid; gap: 5px; }
-  input, textarea {
+  input, textarea, form select {
     width: 100%; min-width: 0; padding: 9px 10px; border-radius: 10px; min-height: 44px;
     background: #fff; border: 1px solid #cdbab9; color: var(--ink); font-size: 16px;
   }
@@ -174,6 +174,7 @@
         <div class="label">
           <h1 id="bird-name" tabindex="-1"></h1>
           <p class="sub" id="bird-species"></p>
+          <p class="sub" id="bird-birthday" hidden></p>
         </div>
         <button id="edit-bird" class="button secondary" type="button">編輯資料</button>
       </div>
@@ -211,6 +212,12 @@
     <h2 id="bird-dialog-title"></h2>
     <label>名字<input name="birdName" maxlength="40" required autocomplete="off" placeholder="例如：小寶"></label>
     <label>品種（選填）<input name="species" maxlength="60" autocomplete="off" placeholder="例如：紅寶石秋草"></label>
+    <label>生日（選填）<input name="birthday" type="date" min="1900-01-01"></label>
+    <label>性別<select name="sex">
+      <option value="unknown">未確認</option>
+      <option value="male">公</option>
+      <option value="female">母</option>
+    </select></label>
     <p class="feedback" role="alert" hidden></p>
     <div class="actions">
       <button id="delete-bird" class="button danger" type="button">刪除</button>
@@ -255,6 +262,7 @@
   const table = "feather_weight_diaries";
   const sharesTable = "feather_weight_shares";
   const diaryFields = "revision,payload";
+  const sexLabels = { unknown: "未確認", male: "公", female: "母" };
   const $ = id => document.getElementById(id);
   const birdForm = $("bird-form");
   const weightForm = $("weight-form");
@@ -298,6 +306,11 @@
         throw new Error("Invalid bird");
       }
       birdIds.add(bird.id);
+      const birthday = bird.birthday ?? "";
+      const sex = bird.sex ?? "unknown";
+      if ((birthday !== "" && !validDate(birthday)) || typeof sex !== "string" || !Object.hasOwn(sexLabels, sex)) {
+        throw new Error("Invalid bird profile");
+      }
       const weightIds = new Set();
       const weights = bird.weights.map(weight => {
         if (!weight || typeof weight.id !== "string" || !weight.id || weightIds.has(weight.id)
@@ -309,7 +322,7 @@
         weightIds.add(weight.id);
         return { id: weight.id, date: weight.date, grams: weight.grams, note: weight.note, createdAt: weight.createdAt };
       });
-      return { id: bird.id, name: bird.name, species: bird.species, weights };
+      return { id: bird.id, name: bird.name, species: bird.species, birthday, sex, weights };
     });
     return { version: 1, birds };
   }
@@ -465,6 +478,22 @@
       .map(part => String(part).padStart(2, "0")).join("-");
   }
 
+  function ageText(birthday, onDate = today()) {
+    if (!birthday || birthday > onDate) return "";
+    const [birthYear, birthMonth, birthDay] = birthday.split("-").map(Number);
+    const [year, month, day] = onDate.split("-").map(Number);
+    const lastDayOfMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const completedMonths = (year - birthYear) * 12 + month - birthMonth
+      - Number(day < Math.min(birthDay, lastDayOfMonth));
+    if (completedMonths === 0) {
+      const days = (Date.parse(onDate) - Date.parse(birthday)) / 86_400_000;
+      return days + " 天";
+    }
+    const years = Math.floor(completedMonths / 12);
+    const months = completedMonths % 12;
+    return [years ? years + " 歲" : "", months ? months + " 個月" : ""].filter(Boolean).join(" ");
+  }
+
   function newId() {
     return globalThis.crypto?.randomUUID?.() ?? Array.from(
       globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")
@@ -513,7 +542,12 @@
       initials.setAttribute("aria-hidden", "true");
       const label = node("span", "label");
       label.append(node("strong", "", bird.name));
-      if (bird.species) label.append(node("span", "sub", bird.species));
+      const profile = [
+        bird.species,
+        bird.sex !== "unknown" ? sexLabels[bird.sex] : "",
+        ageText(bird.birthday)
+      ].filter(Boolean).join(" · ");
+      if (profile) label.append(node("span", "sub", profile));
       const latest = ordered(bird.weights)[0];
       const reading = node("span", latest ? "amount" : "sub", latest ? "" : "未量測");
       if (latest) setAmount(reading, latest.grams);
@@ -532,7 +566,10 @@
 
   function renderDetail(bird) {
     $("bird-name").textContent = bird.name;
-    $("bird-species").textContent = bird.species;
+    $("bird-species").textContent = [bird.species, "性別 " + sexLabels[bird.sex]].filter(Boolean).join(" · ");
+    const birthday = $("bird-birthday");
+    birthday.hidden = !bird.birthday;
+    birthday.textContent = bird.birthday ? ["生日 " + bird.birthday, ageText(bird.birthday)].filter(Boolean).join(" · ") : "";
     $("edit-bird").disabled = $("add-weight").disabled = !readable;
     const weights = ordered(bird.weights);
     const latest = weights[0];
@@ -631,6 +668,9 @@
     $("bird-dialog-title").textContent = bird ? "編輯鸚鵡" : "新增鸚鵡";
     birdForm.elements.birdName.value = bird?.name ?? "";
     birdForm.elements.species.value = bird?.species ?? "";
+    birdForm.elements.birthday.max = today();
+    birdForm.elements.birthday.value = bird?.birthday ?? "";
+    birdForm.elements.sex.value = bird?.sex ?? "unknown";
     $("delete-bird").hidden = !bird;
     feedback(birdForm);
     $("bird-dialog").showModal();
@@ -653,10 +693,17 @@
     event.preventDefault();
     const name = birdForm.elements.birdName.value.trim();
     const species = birdForm.elements.species.value.trim();
+    const birthday = birdForm.elements.birthday.value;
+    const sex = birdForm.elements.sex.value;
     if (!name) { feedback(birdForm, "請輸入鸚鵡的名字。"); return; }
+    if (birthday && (!validDate(birthday) || birthday > today())) {
+      feedback(birdForm, "請輸入有效的生日，日期需為今天或更早。");
+      return;
+    }
+    const profile = { name, species, birthday, sex };
     const birds = editingBirdId
-      ? data.birds.map(bird => bird.id === editingBirdId ? { ...bird, name, species } : bird)
-      : [...data.birds, { id: newId(), name, species, weights: [] }];
+      ? data.birds.map(bird => bird.id === editingBirdId ? { ...bird, ...profile } : bird)
+      : [...data.birds, { id: newId(), ...profile, weights: [] }];
     save({ ...data, birds }, birdForm, "已儲存到雲端");
   });
 
@@ -814,7 +861,7 @@
   function clearDiaryView() {
     $("birds").replaceChildren();
     $("weights").replaceChildren();
-    for (const id of ["bird-name", "bird-species", "latest", "latest-date", "count"]) $(id).textContent = "";
+    for (const id of ["bird-name", "bird-species", "bird-birthday", "latest", "latest-date", "count"]) $(id).textContent = "";
     const canvas = $("chart");
     canvas.width = canvas.width;
     canvas.removeAttribute("aria-label");
