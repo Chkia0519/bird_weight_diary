@@ -100,6 +100,11 @@
   .cloud-bar { justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
   .cloud-bar .actions { justify-content: flex-start; }
   .cloud-bar .sub { min-width: 0; overflow-wrap: anywhere; }
+  .diary-choice { margin-bottom: 14px; }
+  .diary-choice select {
+    background: var(--white); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 10px; min-height: 44px; padding: 8px 10px; font: inherit; max-width: 100%;
+  }
   .login { margin-top: 18px; }
   .login form { max-width: 420px; }
   .toast {
@@ -133,6 +138,10 @@
       <button id="sign-out" class="button secondary" type="button">登出</button>
     </div>
   </div>
+  <label class="diary-choice" id="diary-choice" hidden>
+    目前的日記
+    <select id="diary-select"></select>
+  </label>
   <main>
     <div class="hero" id="hero">
         <div class="hero-copy">
@@ -215,7 +224,7 @@
     <p class="sub">匯出 JSON 備份可保留所有鸚鵡與量測紀錄。換裝置或換網址時，可用同一份檔案還原。</p>
     <button id="export" class="button secondary" type="button">下載備份檔</button>
     <label>選擇備份檔<input type="file" name="backupFile" accept=".json,application/json" required></label>
-    <p class="sub">支援舊版羽重日記匯出的檔案。還原會以備份檔取代這個帳號的雲端紀錄。</p>
+    <p class="sub">支援舊版羽重日記匯出的檔案。還原會以備份檔取代目前開啟的日記。</p>
     <p class="feedback" role="alert" hidden></p>
     <div class="actions">
       <button class="button secondary" type="button" data-close>關閉</button>
@@ -229,6 +238,7 @@
   "use strict";
 
   const table = "feather_weight_diaries";
+  const sharesTable = "feather_weight_shares";
   const diaryFields = "revision,payload";
   const $ = id => document.getElementById(id);
   const birdForm = $("bird-form");
@@ -241,6 +251,7 @@
   const loginForm = $("login-form");
   let client;
   let account;
+  let diaryOwnerId = null;
   let revision = null;
   let readable = false;
   let loading = false;
@@ -316,14 +327,15 @@
     $("backup-button").hidden = !account || !readable;
     $("backup-button").disabled = loading || saving || signingOut;
     $("home").inert = $("detail").inert = loading || saving || signingOut;
+    $("diary-select").disabled = loading || saving || signingOut;
   }
 
-  function singleRow(query) {
+  function timedQuery(query) {
     if (typeof AbortSignal.timeout === "function") query.abortSignal(AbortSignal.timeout(15_000));
-    return query.maybeSingle();
+    return query;
   }
 
-  async function loadDiary() {
+  async function loadDiary(requestedDiaryId = diaryOwnerId) {
     if (!account || loading || saving || signingOut) return;
     const current = account;
     loading = true;
@@ -331,7 +343,23 @@
     status("正在讀取雲端紀錄…");
     alertCloud();
     try {
-      const result = await singleRow(client.from(table).select(diaryFields).eq("user_id", current.id));
+      const memberships = await timedQuery(
+        client.from(sharesTable).select("diary_owner,diary_name").eq("editor", current.id)
+          .order("diary_name").order("diary_owner")
+      );
+      if (account !== current) return;
+      if (memberships.error) throw memberships.error;
+      const shared = memberships.data;
+      const diaries = [{ diary_owner: current.id, diary_name: "我的日記" }, ...shared];
+      const nextDiary = diaries.find(diary => diary.diary_owner === requestedDiaryId)
+        ?? shared[0] ?? diaries[0];
+      const select = $("diary-select");
+      select.replaceChildren(...diaries.map(diary => new Option(diary.diary_name, diary.diary_owner)));
+      select.value = nextDiary.diary_owner;
+      $("diary-choice").hidden = shared.length === 0;
+      if (diaryOwnerId !== nextDiary.diary_owner) activeBirdId = null;
+      diaryOwnerId = nextDiary.diary_owner;
+      const result = await timedQuery(client.from(table).select(diaryFields).eq("user_id", diaryOwnerId)).maybeSingle();
       if (account !== current) return;
       if (result.error) throw result.error;
       const saved = result.data;
@@ -341,6 +369,9 @@
     } catch {
       if (account !== current) return;
       readable = false;
+      data = { version: 1, birds: [] };
+      revision = null;
+      clearDiaryView();
       alertCloud("無法讀取雲端紀錄。請確認網路、Supabase 專案狀態和建表設定，再按「重新整理紀錄」。");
     } finally {
       if (account === current) {
@@ -371,15 +402,15 @@
     feedback(form);
     try {
       const request = revision === null
-        ? client.from(table).insert({ user_id: current.id, payload: next, revision: 1 })
+        ? client.from(table).insert({ user_id: diaryOwnerId, payload: next, revision: 1 })
         : client.from(table).update({ payload: next, revision: revision + 1 })
-          .eq("user_id", current.id).eq("revision", revision);
-      const result = await singleRow(request.select("revision"));
+          .eq("user_id", diaryOwnerId).eq("revision", revision);
+      const result = await timedQuery(request.select("revision")).maybeSingle();
       if (account !== current) return;
-      if (result.error?.code === "23505" || (!result.error && !result.data)) {
+      if (["23505", "42501"].includes(result.error?.code) || (!result.error && !result.data)) {
         readable = false;
-        feedback(form, "雲端紀錄已變更。請關閉視窗，按「重新整理紀錄」後再操作。");
-        alertCloud("雲端有較新的紀錄，請重新整理。");
+        feedback(form, "雲端紀錄或共用權限已變更。請關閉視窗，重新整理紀錄後再操作。");
+        alertCloud("請重新整理以確認最新的雲端紀錄及共用權限。");
         render();
         return;
       }
@@ -660,14 +691,15 @@
     event.preventDefault();
     const file = backupForm.elements.backupFile.files[0];
     const current = account;
+    const targetDiary = diaryOwnerId;
     if (!file || !current) return;
     const button = $("restore");
     button.disabled = true;
     feedback(backupForm);
     try {
       const next = parseBackup(await file.text());
-      if (account === current && $("backup-dialog").open
-        && confirm("以備份檔取代這個帳號目前的所有雲端紀錄？")) {
+      if (account === current && diaryOwnerId === targetDiary && $("backup-dialog").open
+        && confirm("以備份檔取代目前開啟的日記？共用日記的成員也會看到變更。")) {
         await save(next, backupForm, "已還原至雲端");
       }
     } catch {
@@ -702,11 +734,21 @@
     const bird = selectedBird();
     if (bird) drawChart(ordered(bird.weights));
   });
+  function clearDiaryView() {
+    $("birds").replaceChildren();
+    $("weights").replaceChildren();
+    for (const id of ["bird-name", "bird-species", "latest", "latest-date", "count"]) $(id).textContent = "";
+    const canvas = $("chart");
+    canvas.width = canvas.width;
+    canvas.removeAttribute("aria-label");
+  }
+
   function showSession(user) {
     if (account && account.id === user?.id) return;
     account = user ? { id: user.id, email: user.email } : null;
     data = { version: 1, birds: [] };
     revision = null;
+    diaryOwnerId = null;
     activeBirdId = null;
     editingBirdId = null;
     editingWeightId = null;
@@ -722,12 +764,9 @@
       feedback(form);
       form.closest("dialog").close();
     }
-    $("birds").replaceChildren();
-    $("weights").replaceChildren();
-    for (const id of ["bird-name", "bird-species", "latest", "latest-date", "count"]) $(id).textContent = "";
-    const canvas = $("chart");
-    canvas.width = canvas.width;
-    canvas.removeAttribute("aria-label");
+    clearDiaryView();
+    $("diary-select").replaceChildren();
+    $("diary-choice").hidden = true;
     $("toast").hidden = true;
     $("account").textContent = account?.email ?? "";
     $("cloud-bar").hidden = !account;
@@ -785,7 +824,8 @@
     }
   });
 
-  $("reload").addEventListener("click", loadDiary);
+  $("reload").addEventListener("click", () => loadDiary());
+  $("diary-select").addEventListener("change", event => loadDiary(event.target.value));
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && account && readable && !document.querySelector("dialog[open]")) loadDiary();
   });
