@@ -135,6 +135,7 @@
     <p class="sub" id="account"></p>
     <div class="actions">
       <button id="reload" class="button secondary" type="button">重新整理紀錄</button>
+      <button id="change-password" class="button secondary" type="button">修改密碼</button>
       <button id="sign-out" class="button secondary" type="button">登出</button>
     </div>
   </div>
@@ -191,6 +192,20 @@
   </main>
   <footer class="foot">體重紀錄儲存在雲端，登入同一帳號即可讀取。</footer>
 </div>
+<dialog id="password-dialog" aria-labelledby="password-dialog-title">
+  <form id="password-form">
+    <h2 id="password-dialog-title">修改登入密碼</h2>
+    <input name="username" type="hidden" autocomplete="username">
+    <label>目前密碼<input name="currentPassword" type="password" autocomplete="current-password" required></label>
+    <label>新密碼<input name="newPassword" type="password" autocomplete="new-password" required></label>
+    <label>確認新密碼<input name="confirmPassword" type="password" autocomplete="new-password" required></label>
+    <p class="feedback" role="alert" hidden></p>
+    <div class="actions">
+      <button class="button secondary" type="button" data-close>取消</button>
+      <button class="button" type="submit">更新密碼</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="bird-dialog" aria-labelledby="bird-dialog-title">
   <form id="bird-form">
     <h2 id="bird-dialog-title"></h2>
@@ -244,6 +259,7 @@
   const birdForm = $("bird-form");
   const weightForm = $("weight-form");
   const backupForm = $("backup-form");
+  const passwordForm = $("password-form");
   let data = { version: 1, birds: [] };
   let activeBirdId = null;
   let editingBirdId = null;
@@ -257,6 +273,7 @@
   let loading = false;
   let saving = false;
   let signingOut = false;
+  let changingPassword = false;
   let toastTimer;
 
   function validDate(value) {
@@ -323,7 +340,8 @@
 
   function cloudControls() {
     $("reload").disabled = loading || saving || signingOut;
-    $("sign-out").disabled = saving || signingOut;
+    $("sign-out").disabled = saving || signingOut || changingPassword;
+    $("change-password").disabled = saving || signingOut || changingPassword;
     $("backup-button").hidden = !account || !readable;
     $("backup-button").disabled = loading || saving || signingOut;
     $("home").inert = $("detail").inert = loading || saving || signingOut;
@@ -727,8 +745,67 @@
   });
   document.querySelectorAll("dialog").forEach(dialog => {
     dialog.addEventListener("cancel", event => {
-      if (saving) event.preventDefault();
+      if (saving || changingPassword) event.preventDefault();
     });
+  });
+  $("change-password").addEventListener("click", () => {
+    if (!account || changingPassword) return;
+    passwordForm.reset();
+    passwordForm.elements.username.value = account.email ?? "";
+    feedback(passwordForm);
+    $("password-dialog").showModal();
+    passwordForm.elements.currentPassword.focus();
+  });
+  $("password-dialog").addEventListener("close", () => {
+    if (!$("password-dialog").open) passwordForm.reset();
+  });
+  passwordForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!account || changingPassword || signingOut) return;
+    const password = passwordForm.elements.newPassword.value;
+    const currentPassword = passwordForm.elements.currentPassword.value;
+    if (password !== passwordForm.elements.confirmPassword.value) {
+      feedback(passwordForm, "兩次輸入的新密碼不一致。");
+      return;
+    }
+    if (password === currentPassword) {
+      feedback(passwordForm, "請設定與目前密碼不同的新密碼。");
+      return;
+    }
+    const current = account;
+    changingPassword = true;
+    passwordForm.inert = true;
+    cloudControls();
+    feedback(passwordForm);
+    try {
+      const { error } = await client.auth.updateUser({
+        password,
+        current_password: currentPassword
+      });
+      if (account !== current) return;
+      if (error) {
+        const messages = {
+          invalid_credentials: "目前密碼不正確。",
+          current_password_mismatch: "目前密碼不正確。",
+          weak_password: "新密碼未達 Supabase 的密碼要求，請換一組再試。",
+          same_password: "請設定與目前密碼不同的新密碼。",
+          reauthentication_needed: "請登出後用原密碼重新登入，再修改密碼。"
+        };
+        feedback(passwordForm, messages[error.code] ?? "無法更新密碼。請確認目前密碼與網路連線後再試。");
+        return;
+      }
+      passwordForm.reset();
+      $("password-dialog").close();
+      notify("登入密碼已更新");
+    } catch {
+      if (account === current) feedback(passwordForm, "無法確認密碼已更新。請確認網路，或用另一個視窗測試新密碼。");
+    } finally {
+      if (account === current) {
+        changingPassword = false;
+        passwordForm.inert = false;
+        cloudControls();
+      }
+    }
   });
   window.addEventListener("resize", () => {
     const bird = selectedBird();
@@ -752,8 +829,8 @@
     activeBirdId = null;
     editingBirdId = null;
     editingWeightId = null;
-    loading = saving = signingOut = readable = false;
-    for (const form of [birdForm, weightForm, backupForm]) {
+    loading = saving = signingOut = changingPassword = readable = false;
+    for (const form of [birdForm, weightForm, backupForm, passwordForm]) {
       form.inert = false;
       const submit = form.querySelector("button[type=submit]");
       if (submit.dataset.idleLabel) {
@@ -810,7 +887,7 @@
   });
 
   $("sign-out").addEventListener("click", async () => {
-    if (!account || saving || signingOut) return;
+    if (!account || saving || signingOut || changingPassword) return;
     signingOut = true;
     cloudControls();
     try {
