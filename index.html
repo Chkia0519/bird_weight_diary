@@ -215,8 +215,8 @@
     <label>生日（選填）<input name="birthday" type="date" min="1900-01-01"></label>
     <label>性別<select name="sex">
       <option value="unknown">未確認</option>
-      <option value="male">公</option>
-      <option value="female">母</option>
+      <option value="male">男生</option>
+      <option value="female">女生</option>
     </select></label>
     <p class="feedback" role="alert" hidden></p>
     <div class="actions">
@@ -262,7 +262,7 @@
   const table = "feather_weight_diaries";
   const sharesTable = "feather_weight_shares";
   const diaryFields = "revision,payload";
-  const sexLabels = { unknown: "未確認", male: "公", female: "母" };
+  const sexLabels = { unknown: "未確認", male: "男生", female: "女生" };
   const $ = id => document.getElementById(id);
   const birdForm = $("bird-form");
   const weightForm = $("weight-form");
