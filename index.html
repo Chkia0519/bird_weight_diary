@@ -117,6 +117,17 @@
   .visit-fields dt { font-size: .84rem; font-weight: 700; }
   .visit-fields dd { margin: 0 0 5px; }
   .follow-up { margin-top: 10px; padding: 8px 10px; background: var(--rose); border-radius: 9px; overflow-wrap: anywhere; }
+  .home-appointment {
+    display: flex; width: 100%; align-items: baseline; gap: 8px; min-height: 44px;
+    margin: 14px 0; padding: 9px 12px; text-align: left; border: 1px solid var(--line);
+    border-radius: 10px; background: var(--white); color: var(--ink);
+  }
+  .home-appointment strong { color: var(--ruby); white-space: nowrap; }
+  .home-appointment span { min-width: 0; overflow-wrap: anywhere; }
+  .appointment-fields { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 11px; }
+  .appointment-fields legend { font-weight: 700; padding-inline: 4px; }
+  .check-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .check-row input { width: 18px; height: 18px; min-height: 0; accent-color: var(--ruby); }
   .alert { background: #fff1db; border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
   dialog {
     color: var(--ink); background: var(--white); border: 1px solid var(--line); border-radius: 20px;
@@ -204,6 +215,9 @@
       </form>
     </section>
     <section id="home" aria-labelledby="home-title" hidden>
+      <button class="home-appointment" id="home-appointment" type="button" hidden>
+        <strong>下次回診</strong><span id="home-appointment-text"></span>
+      </button>
       <div class="record-switch" role="group" aria-label="首頁區塊">
         <button id="home-birds-tab" class="button secondary" type="button" aria-controls="home-birds" aria-pressed="true">可愛寶貝們</button>
         <button id="home-photos-tab" class="button secondary" type="button" aria-controls="home-photos" aria-pressed="false">照片點滴</button>
@@ -342,6 +356,13 @@
     <label>用藥（選填）<textarea name="medication" rows="2" maxlength="2000"></textarea></label>
     <label>建議回診日期（選填）<input name="followUpDate" type="date" min="1900-01-01" max="9999-12-31"></label>
     <label>建議回診時間（選填）<input name="followUpTime" type="time"></label>
+    <fieldset class="appointment-fields">
+      <legend>下次預約（選填）</legend>
+      <label>預約日期<input name="appointmentDate" type="date" min="1900-01-01" max="9999-12-31"></label>
+      <label>預約時間<input name="appointmentTime" type="time"></label>
+      <label>預約院所<input name="appointmentFacility" maxlength="120" placeholder="留空時沿用本次就醫院所"></label>
+      <label class="check-row"><input name="followUpDone" type="checkbox"> 已完成回診</label>
+    </fieldset>
     <p class="feedback" role="alert" hidden></p>
     <div class="actions">
       <button id="delete-visit" class="button danger" type="button">刪除</button>
@@ -464,11 +485,14 @@
       && Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
   }
 
-  function validVisitDates({ date, followUpDate, followUpTime }) {
-    return validDate(date)
-      && (followUpDate === "" || (validDate(followUpDate) && followUpDate >= date))
-      && (followUpTime === "" || (followUpDate !== "" && typeof followUpTime === "string"
-        && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(followUpTime)));
+  function validReturnDate(visitDate, date, time) {
+    return (date === "" || (validDate(date) && date >= visitDate))
+      && (time === "" || (date !== "" && typeof time === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)));
+  }
+
+  function validVisitDates({ date, followUpDate, followUpTime, appointmentDate, appointmentTime }) {
+    return validDate(date) && validReturnDate(date, followUpDate, followUpTime)
+      && validReturnDate(date, appointmentDate, appointmentTime);
   }
 
   function parseBackup(raw) {
@@ -502,17 +526,25 @@
       if (!Array.isArray(savedVisits)) throw new Error("Invalid visits");
       const visitIds = new Set();
       const visits = savedVisits.map(visit => {
+        const schedule = {
+          date: visit?.date,
+          followUpDate: visit?.followUpDate,
+          followUpTime: visit?.followUpTime,
+          appointmentDate: visit?.appointmentDate ?? "",
+          appointmentTime: visit?.appointmentTime ?? "",
+          appointmentFacility: visit?.appointmentFacility ?? "",
+          followUpDone: visit?.followUpDone ?? false
+        };
         if (!visit || typeof visit.id !== "string" || !visit.id || visitIds.has(visit.id)
-          || !validVisitDates(visit) || !Number.isSafeInteger(visit.createdAt) || visit.createdAt < 0
+          || !validVisitDates(schedule) || !Number.isSafeInteger(visit.createdAt) || visit.createdAt < 0
+          || typeof schedule.appointmentFacility !== "string" || schedule.appointmentFacility.length > 120
+          || typeof schedule.followUpDone !== "boolean"
           || visitFields.some(([field, , limit]) => typeof visit[field] !== "string" || visit[field].length > limit)) {
           throw new Error("Invalid veterinary visit");
         }
         visitIds.add(visit.id);
         const fields = Object.fromEntries(visitFields.map(([field]) => [field, visit[field]]));
-        return {
-          id: visit.id, date: visit.date, ...fields, followUpDate: visit.followUpDate,
-          followUpTime: visit.followUpTime, createdAt: visit.createdAt
-        };
+        return { id: visit.id, ...fields, ...schedule, createdAt: visit.createdAt };
       });
       return { id: bird.id, name: bird.name, species: bird.species, birthday, sex, weights, visits };
     });
@@ -669,10 +701,35 @@
     return element;
   }
 
-  function today() {
-    const date = new Date();
+  function today(date = new Date()) {
     return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
       .map(part => String(part).padStart(2, "0")).join("-");
+  }
+
+  function nearestAppointment(birds, now = new Date()) {
+    const day = today(now);
+    const minute = [now.getHours(), now.getMinutes()].map(value => String(value).padStart(2, "0")).join(":");
+    let nearest;
+    for (const bird of birds) {
+      for (const visit of bird.visits) {
+        const { appointmentDate: date, appointmentTime: time, followUpDone } = visit;
+        if (!date || followUpDone || date < day || (date === day && time && time < minute)) continue;
+        const order = date + "T" + (time || "99:99");
+        if (!nearest || order < nearest.order) nearest = { bird, visit, order };
+      }
+    }
+    return nearest;
+  }
+
+  function renderHomeAppointment() {
+    const nearest = nearestAppointment(data.birds);
+    const button = $("home-appointment");
+    button.hidden = !nearest;
+    $("home-appointment-text").textContent = nearest ? [
+      nearest.bird.name,
+      [nearest.visit.appointmentDate, nearest.visit.appointmentTime || "時間未填"].join(" "),
+      nearest.visit.appointmentFacility || nearest.visit.facility
+    ].filter(Boolean).join(" · ") : "";
   }
 
   function ageText(birthday, onDate = today()) {
@@ -724,6 +781,7 @@
   }
 
   function renderHome() {
+    renderHomeAppointment();
     $("count").textContent = data.birds.length + " 隻";
     const cards = $("birds");
     cards.replaceChildren();
@@ -840,6 +898,15 @@
         followUp.append(node("strong", "", "建議回診 "), time);
         card.append(followUp);
       }
+      if (visit.appointmentDate) {
+        const appointment = node("p", "follow-up");
+        const time = node("time", "", [visit.appointmentDate, visit.appointmentTime].filter(Boolean).join(" "));
+        time.dateTime = [visit.appointmentDate, visit.appointmentTime].filter(Boolean).join("T");
+        const clinic = visit.appointmentFacility || visit.facility;
+        appointment.append(node("strong", "", visit.followUpDone ? "已完成回診 " : "下次預約 "), time);
+        if (clinic) appointment.append(document.createTextNode(" · " + clinic));
+        card.append(appointment);
+      }
       list.append(card);
     }
   }
@@ -944,6 +1011,10 @@
       for (const [field] of visitFields) visitForm.elements[field].value = visit[field];
       visitForm.elements.followUpDate.value = visit.followUpDate;
       visitForm.elements.followUpTime.value = visit.followUpTime;
+      visitForm.elements.appointmentDate.value = visit.appointmentDate;
+      visitForm.elements.appointmentTime.value = visit.appointmentTime;
+      visitForm.elements.appointmentFacility.value = visit.appointmentFacility;
+      visitForm.elements.followUpDone.checked = visit.followUpDone;
     }
     $("delete-visit").hidden = !visit;
     feedback(visitForm);
@@ -993,10 +1064,14 @@
     const schedule = {
       date: visitForm.elements.visitDate.value,
       followUpDate: visitForm.elements.followUpDate.value,
-      followUpTime: visitForm.elements.followUpTime.value
+      followUpTime: visitForm.elements.followUpTime.value,
+      appointmentDate: visitForm.elements.appointmentDate.value,
+      appointmentTime: visitForm.elements.appointmentTime.value,
+      appointmentFacility: visitForm.elements.appointmentFacility.value.trim(),
+      followUpDone: visitForm.elements.followUpDone.checked
     };
     if (!validVisitDates(schedule)) {
-      feedback(visitForm, "請確認日期有效。回診日期須為就醫當天或之後，填回診時間時也要填回診日期。");
+      feedback(visitForm, "回診和預約日期須為就醫當天或之後。填回診或預約時間時，也要填相應日期。");
       return;
     }
     const fields = Object.fromEntries(visitFields.map(([field]) => [field, visitForm.elements[field].value.trim()]));
@@ -1077,6 +1152,18 @@
     showingVisits = true;
     render();
   });
+  $("home-appointment").addEventListener("click", () => {
+    const nearest = nearestAppointment(data.birds);
+    if (!nearest) { renderHomeAppointment(); return; }
+    activeBirdId = nearest.bird.id;
+    showingVisits = true;
+    render();
+    window.scrollTo(0, 0);
+    openVisit(nearest.visit);
+  });
+  setInterval(() => {
+    if (readable && !$("home").hidden) renderHomeAppointment();
+  }, 30_000);
   $("back").addEventListener("click", () => {
     activeBirdId = null;
     render();
@@ -1159,6 +1246,8 @@
     if (bird && !showingVisits) drawChart(ordered(bird.weights));
   });
   function clearDiaryView() {
+    $("home-appointment").hidden = true;
+    $("home-appointment-text").textContent = "";
     $("birds").replaceChildren();
     $("weights").replaceChildren();
     $("visits").replaceChildren();
