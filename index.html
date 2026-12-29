@@ -80,9 +80,17 @@
   .entry + .entry { border-top: 1px solid var(--line); }
   .entry .button { margin-left: auto; }
   .note { color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .record-switch { display: flex; gap: 8px; margin-bottom: 14px; }
-  .record-switch .button { flex: 1; }
-  .record-switch [aria-pressed="true"] { color: #fff; background: var(--ruby); border-color: transparent; }
+  .record-switch { display: flex; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .record-switch .button {
+    flex: 1; position: relative; border: 0; border-radius: 6px 6px 0 0;
+    background: transparent; color: var(--muted); font-weight: 600;
+  }
+  .record-switch .button:hover { background: transparent; color: var(--ink); }
+  .record-switch .button[aria-pressed="true"] { color: var(--ink); font-weight: 800; }
+  .record-switch .button[aria-pressed="true"]::after {
+    content: ""; position: absolute; inset-inline: 16%; bottom: -1px;
+    height: 2px; border-radius: 2px; background: var(--ruby);
+  }
   .visit-head { align-items: flex-start; gap: 12px; }
   .visit-fields { margin: 12px 0 0; display: grid; row-gap: 5px; }
   .visit-fields dt { font-size: .84rem; font-weight: 700; }
