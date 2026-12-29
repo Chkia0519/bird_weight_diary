@@ -144,6 +144,10 @@
   }
   .login { margin-top: 18px; }
   .login form { max-width: 420px; }
+  .login-help {
+    justify-self: start; background: transparent; border: 0; padding: 0 4px;
+    min-height: 44px; color: var(--ruby); font-weight: 700; text-decoration: underline;
+  }
   .toast {
     position: fixed; z-index: 1; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: #482735; color: white; border-radius: 12px; padding: 11px 15px; width: max-content; max-width: 90vw;
@@ -196,6 +200,7 @@
         <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
         <p class="feedback" role="alert" hidden></p>
         <button class="button" type="submit">登入</button>
+        <button id="forgot-password" class="login-help" type="button">忘記密碼</button>
       </form>
     </section>
     <section id="home" aria-labelledby="home-title" hidden>
@@ -269,6 +274,17 @@
   </main>
   <footer class="foot">日記儲存在雲端。</footer>
 </div>
+<dialog id="forgot-dialog" aria-labelledby="forgot-title">
+  <form id="forgot-form">
+    <h2 id="forgot-title">忘記密碼</h2>
+    <label>Email<input name="email" type="email" required autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false"></label>
+    <p class="sub" id="forgot-status" role="status" hidden></p>
+    <div class="actions">
+      <button class="button secondary" type="button" data-close>關閉</button>
+      <button class="button" type="submit">寄出重設信</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="password-dialog" aria-labelledby="password-dialog-title">
   <form id="password-form">
     <h2 id="password-dialog-title">修改登入密碼</h2>
@@ -416,6 +432,7 @@
   let editingVisitId = null;
   let showingVisits = false;
   const loginForm = $("login-form");
+  const forgotForm = $("forgot-form");
   let client;
   let account;
   let diaryOwnerId = null;
@@ -1187,6 +1204,7 @@
     cloudControls();
     render();
     if (account) {
+      $("forgot-dialog").close();
       loginForm.reset();
       feedback(loginForm);
       const current = account;
@@ -1217,6 +1235,32 @@
     } finally {
       button.disabled = false;
       if (!account) status();
+    }
+  });
+
+  $("forgot-password").addEventListener("click", () => {
+    forgotForm.elements.email.value = loginForm.elements.email.value.trim();
+    $("forgot-status").hidden = true;
+    $("forgot-dialog").showModal();
+  });
+
+  forgotForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = forgotForm.querySelector('button[type="submit"]');
+    if (!client || account || button.disabled) return;
+    const status = $("forgot-status");
+    const email = forgotForm.elements.email.value.trim();
+    const redirectTo = new URL("./reset-password.html", window.location.href).href;
+    button.disabled = true;
+    status.hidden = false;
+    status.textContent = "正在送出重設要求…";
+    try {
+      await client.auth.resetPasswordForEmail(email, { redirectTo });
+    } catch {
+      // Keep the same message for known and unknown addresses.
+    } finally {
+      button.disabled = false;
+      status.textContent = "如果這個 Email 已登記，請到信箱查看重設信，也可以檢查垃圾郵件。";
     }
   });
 
