@@ -91,6 +91,27 @@
     content: ""; position: absolute; inset-inline: 16%; bottom: -1px;
     height: 2px; border-radius: 2px; background: var(--ruby);
   }
+  .bird-avatar { overflow: hidden; padding: 0; border: 0; color: var(--ruby); }
+  .bird-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  button.bird-avatar { width: 49px; height: 49px; flex-basis: 49px; }
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .gallery-image, .carousel-image {
+    background: var(--rose); display: block; position: relative; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 13px; color: var(--ink); padding: 0; width: 100%;
+  }
+  .gallery-image { aspect-ratio: 1; }
+  .gallery-image img, .carousel-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .gallery figure { min-width: 0; margin: 0; }
+  .gallery figcaption { padding: 5px 2px 8px; overflow-wrap: anywhere; }
+  .gallery figcaption .note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .carousel { margin: 18px 0; }
+  .carousel-image { aspect-ratio: 16 / 9; }
+  .carousel-info { justify-content: space-between; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+  .carousel-info > .sub { flex: 1; min-width: 115px; overflow-wrap: anywhere; }
+  .photo-wait { display: grid; place-items: center; min-height: 56px; }
+  .photo-large { display: block; width: 100%; max-height: 58dvh; object-fit: contain; border-radius: 12px; background: var(--paper); }
+  #photo-view-dialog { width: min(calc(100% - 26px), 730px); }
+  #photo-more { margin-top: 12px; }
   .visit-head { align-items: flex-start; gap: 12px; }
   .visit-fields { margin: 12px 0 0; display: grid; row-gap: 5px; }
   .visit-fields dt { font-size: .84rem; font-weight: 700; }
@@ -178,15 +199,41 @@
       </form>
     </section>
     <section id="home" aria-labelledby="home-title" hidden>
-      <div class="section-head">
-        <h2>家裡的小寶貝們<span class="counter" id="count"></span></h2>
-        <button class="button" id="add-bird" type="button">＋ 新增鸚鵡</button>
+      <div class="record-switch" role="group" aria-label="首頁區塊">
+        <button id="home-birds-tab" class="button secondary" type="button" aria-controls="home-birds" aria-pressed="true">我的鸚鵡</button>
+        <button id="home-photos-tab" class="button secondary" type="button" aria-controls="home-photos" aria-pressed="false">照片點滴</button>
       </div>
-      <div id="birds" class="stack"></div>
+      <div id="home-birds">
+        <div class="carousel" id="photo-carousel" hidden aria-label="照片點滴輪播">
+          <button class="carousel-image" type="button" id="carousel-photo" aria-label="查看輪播照片的大圖"></button>
+          <div class="row carousel-info">
+            <p class="sub" id="carousel-caption"></p>
+            <div class="actions">
+              <button class="button secondary" type="button" id="carousel-pause">暫停</button>
+              <button class="button secondary" type="button" id="carousel-next">換一張</button>
+            </div>
+          </div>
+        </div>
+        <div class="section-head">
+          <h2>家裡的小寶貝們<span class="counter" id="count"></span></h2>
+          <button class="button" id="add-bird" type="button">＋ 新增鸚鵡</button>
+        </div>
+        <div id="birds" class="stack"></div>
+      </div>
+      <section id="home-photos" aria-labelledby="photos-title" hidden>
+        <div class="section-head">
+          <h2 id="photos-title">照片點滴</h2>
+          <button id="add-photo" class="button" type="button">＋ 新增照片</button>
+        </div>
+        <p id="photo-status" class="sub" role="status"></p>
+        <div id="photo-gallery" class="gallery"></div>
+        <button id="photo-more" class="button secondary" type="button" hidden>載入更多</button>
+      </section>
     </section>
     <section id="detail" aria-labelledby="bird-name" hidden>
       <button id="back" class="button secondary" type="button">‹ 返回列表</button>
       <div class="row detail-head">
+        <button id="edit-avatar" class="avatar bird-avatar" type="button" aria-label="更換小寶的照片頭貼"></button>
         <div class="label">
           <h1 id="bird-name" tabindex="-1"></h1>
           <p class="sub" id="bird-species"></p>
@@ -290,7 +337,7 @@
 <dialog id="backup-dialog" aria-labelledby="backup-title">
   <form id="backup-form">
     <h2 id="backup-title">資料備份</h2>
-    <p class="sub">JSON 備份包含鸚鵡資料、體重和就醫紀錄，可用於還原日記。</p>
+    <p class="sub">JSON 備份包含鸚鵡資料、體重和就醫紀錄。照片點滴與頭貼另存在照片空間。</p>
     <button id="export" class="button secondary" type="button">下載備份檔</button>
     <label>選擇備份檔<input type="file" name="backupFile" accept=".json,application/json" required></label>
     <p class="sub">支援舊版羽重日記匯出的檔案。還原會以備份檔取代目前開啟的日記。</p>
@@ -301,8 +348,48 @@
     </div>
   </form>
 </dialog>
+<dialog id="photo-upload-dialog" aria-labelledby="photo-upload-title">
+  <form id="photo-upload-form">
+    <h2 id="photo-upload-title">新增照片點滴</h2>
+    <label>照片<input name="picture" type="file" accept="image/*" required></label>
+    <label>日期<input name="photoDate" type="date" min="1900-01-01" max="9999-12-31" required></label>
+    <label>照片說明（選填）<textarea name="caption" rows="3" maxlength="500"></textarea></label>
+    <p class="feedback" role="alert" hidden></p>
+    <div class="actions">
+      <button class="button secondary" type="button" data-close>取消</button>
+      <button class="button" type="submit">上傳照片</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="avatar-dialog" aria-labelledby="avatar-title">
+  <form id="avatar-form">
+    <h2 id="avatar-title">更換照片頭貼</h2>
+    <label>照片<input name="picture" type="file" accept="image/*" required></label>
+    <p class="feedback" role="alert" hidden></p>
+    <div class="actions">
+      <button id="remove-avatar" class="button danger" type="button">移除頭貼</button>
+      <button class="button secondary" type="button" data-close>取消</button>
+      <button class="button" type="submit">儲存頭貼</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="photo-view-dialog" aria-labelledby="photo-view-title">
+  <form id="photo-view-form">
+    <h2 id="photo-view-title">照片點滴</h2>
+    <p class="sub" id="photo-view-date"></p>
+    <div id="photo-large"></div>
+    <p class="note" id="photo-view-caption" hidden></p>
+    <p class="feedback" role="alert" hidden></p>
+    <div class="actions">
+      <button id="delete-photo" class="button danger" type="button">刪除照片</button>
+      <button class="button secondary" type="button" data-close>關閉</button>
+    </div>
+  </form>
+</dialog>
 <p id="toast" class="toast" role="status" hidden></p>
 <script src="./config.js"></script>
+<script src="./photos-config.js"></script>
+<script src="./photos.js"></script>
 <script>
   "use strict";
 
@@ -339,6 +426,15 @@
   let signingOut = false;
   let changingPassword = false;
   let toastTimer;
+  const photos = window.createFeatherPhotos?.({
+    getClient: () => client, selectedBird, render, notify, feedback, today, validDate
+  }) ?? {
+    setDiary() {}, setHomeVisible() {}, busy: () => false,
+    renderAvatar(container) { container.textContent = "📷"; }
+  };
+  if (!window.createFeatherPhotos) {
+    $("home-photos-tab").disabled = $("edit-avatar").disabled = true;
+  }
 
   function validDate(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "1900-01-01") return false;
@@ -467,7 +563,10 @@
       select.replaceChildren(...diaries.map(diary => new Option(diary.diary_name, diary.diary_owner)));
       select.value = nextDiary.diary_owner;
       $("diary-choice").hidden = shared.length === 0;
-      if (diaryOwnerId !== nextDiary.diary_owner) activeBirdId = null;
+      if (diaryOwnerId !== nextDiary.diary_owner) {
+        activeBirdId = null;
+        photos.setDiary(null);
+      }
       diaryOwnerId = nextDiary.diary_owner;
       const result = await timedQuery(client.from(table).select(diaryFields).eq("user_id", diaryOwnerId)).maybeSingle();
       if (account !== current) return;
@@ -476,11 +575,13 @@
       data = saved ? parseBackup(JSON.stringify(saved.payload)) : { version: 1, birds: [] };
       revision = saved?.revision ?? null;
       readable = true;
+      photos.setDiary(diaryOwnerId);
     } catch {
       if (account !== current) return;
       readable = false;
       data = { version: 1, birds: [] };
       revision = null;
+      photos.setDiary(null);
       clearDiaryView();
       alertCloud("無法讀取雲端紀錄。請確認網路、Supabase 專案狀態和建表設定，再按「重新整理紀錄」。");
     } finally {
@@ -597,6 +698,7 @@
     $("hero").hidden = readable && Boolean(bird);
     $("home").hidden = !readable || Boolean(bird);
     $("detail").hidden = !readable || !bird;
+    photos.setHomeVisible(readable && !bird);
     $("add-bird").disabled = !readable || loading;
     $("export").disabled = !readable;
     if (!readable) return;
@@ -617,8 +719,9 @@
     for (const bird of data.birds) {
       const card = node("button", "card");
       card.type = "button";
-      const initials = node("span", "avatar", Array.from(bird.name)[0]);
-      initials.setAttribute("aria-hidden", "true");
+      const avatar = node("span", "avatar bird-avatar");
+      avatar.setAttribute("aria-hidden", "true");
+      photos.renderAvatar(avatar, bird.id);
       const label = node("span", "label");
       label.append(node("strong", "", bird.name));
       const profile = [
@@ -632,7 +735,7 @@
       if (latest) setAmount(reading, latest.grams);
       const arrow = node("span", "arrow", "›");
       arrow.setAttribute("aria-hidden", "true");
-      card.append(initials, label, reading, arrow);
+      card.append(avatar, label, reading, arrow);
       card.addEventListener("click", () => {
         activeBirdId = bird.id;
         showingVisits = false;
@@ -645,6 +748,7 @@
   }
 
   function renderDetail(bird) {
+    photos.renderAvatar($("edit-avatar"), bird.id);
     $("bird-name").textContent = bird.name;
     $("bird-species").textContent = [bird.species, "性別 " + sexLabels[bird.sex]].filter(Boolean).join(" · ");
     const birthday = $("bird-birthday");
@@ -971,7 +1075,7 @@
   });
   document.querySelectorAll("dialog").forEach(dialog => {
     dialog.addEventListener("cancel", event => {
-      if (saving || changingPassword) event.preventDefault();
+      if (saving || changingPassword || photos.busy()) event.preventDefault();
     });
   });
   $("change-password").addEventListener("click", () => {
@@ -1050,6 +1154,7 @@
   function showSession(user) {
     if (account && account.id === user?.id) return;
     account = user ? { id: user.id, email: user.email } : null;
+    photos.setDiary(null);
     data = { version: 1, birds: [] };
     revision = null;
     diaryOwnerId = null;
