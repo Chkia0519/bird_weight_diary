@@ -117,6 +117,11 @@
   .visit-fields dt { font-size: .84rem; font-weight: 700; }
   .visit-fields dd { margin: 0 0 5px; }
   .follow-up { margin-top: 10px; padding: 8px 10px; background: var(--rose); border-radius: 9px; overflow-wrap: anywhere; }
+  .record-pager {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+    gap: 8px; margin-bottom: 10px; text-align: center;
+  }
+  .record-pager .sub { font-variant-numeric: tabular-nums; }
   .home-appointment {
     display: flex; width: 100%; align-items: baseline; gap: 8px; min-height: 44px;
     margin: 14px 0; padding: 9px 12px; text-align: left; border: 1px solid var(--line);
@@ -275,6 +280,11 @@
           <h2>量測紀錄</h2>
           <button id="add-weight" class="button" type="button">＋ 記錄體重</button>
         </div>
+        <nav id="weights-pager" class="record-pager" aria-label="量測紀錄分頁" hidden>
+          <button id="weights-prev" class="button secondary" type="button" aria-controls="weights">上一頁</button>
+          <span id="weights-page" class="sub" role="status"></span>
+          <button id="weights-next" class="button secondary" type="button" aria-controls="weights">下一頁</button>
+        </nav>
         <div id="weights" class="panel"></div>
       </section>
       <section id="visit-view" aria-labelledby="visits-title" hidden>
@@ -282,6 +292,11 @@
           <h2 id="visits-title">就醫紀錄</h2>
           <button id="add-visit" class="button" type="button">＋ 新增就醫</button>
         </div>
+        <nav id="visits-pager" class="record-pager" aria-label="就醫紀錄分頁" hidden>
+          <button id="visits-prev" class="button secondary" type="button" aria-controls="visits">上一頁</button>
+          <span id="visits-page" class="sub" role="status"></span>
+          <button id="visits-next" class="button secondary" type="button" aria-controls="visits">下一頁</button>
+        </nav>
         <div id="visits" class="stack"></div>
       </section>
     </section>
@@ -433,6 +448,7 @@
   const table = "feather_weight_diaries";
   const sharesTable = "feather_weight_shares";
   const diaryFields = "revision,payload";
+  const recordsPerPage = 10;
   const sexLabels = { unknown: "未確認", male: "男生", female: "女生" };
   const visitFields = [
     ["facility", "", 120],
@@ -452,6 +468,7 @@
   let editingWeightId = null;
   let editingVisitId = null;
   let showingVisits = false;
+  const recordPages = { weights: 1, visits: 1 };
   const loginForm = $("login-form");
   const forgotForm = $("forgot-form");
   let client;
@@ -643,7 +660,7 @@
     }
   }
 
-  async function save(next, form, message) {
+  async function save(next, form, message, resetPage) {
     if (!account || saving || signingOut) return;
     if (!readable || loading) {
       feedback(form, "請先讀取最新的雲端紀錄，再重新操作。");
@@ -677,6 +694,7 @@
       if (result.error) throw result.error;
       data = next;
       revision = result.data.revision;
+      if (resetPage) recordPages[resetPage] = 1;
       dialog.close();
       render();
       notify(message);
@@ -758,6 +776,26 @@
     return [...records].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
   }
 
+  function pageOf(records, listId) {
+    const totalPages = Math.max(1, Math.ceil(records.length / recordsPerPage));
+    const page = Math.max(1, Math.min(recordPages[listId], totalPages));
+    recordPages[listId] = page;
+    $(listId + "-pager").hidden = totalPages === 1;
+    $(listId + "-prev").disabled = page === 1;
+    $(listId + "-next").disabled = page === totalPages;
+    $(listId + "-page").textContent = "第 " + page + " / " + totalPages + " 頁";
+    const start = (page - 1) * recordsPerPage;
+    return records.slice(start, start + recordsPerPage);
+  }
+
+  function openBirdRecords(birdId, visits = false) {
+    if (activeBirdId !== birdId) recordPages.weights = recordPages.visits = 1;
+    activeBirdId = birdId;
+    showingVisits = visits;
+    render();
+    window.scrollTo(0, 0);
+  }
+
   function selectedBird() {
     return data.birds.find(bird => bird.id === activeBirdId);
   }
@@ -812,10 +850,7 @@
       arrow.setAttribute("aria-hidden", "true");
       card.append(avatar, label, reading, arrow);
       card.addEventListener("click", () => {
-        activeBirdId = bird.id;
-        showingVisits = false;
-        render();
-        window.scrollTo(0, 0);
+        openBirdRecords(bird.id);
         $("bird-name").focus();
       });
       cards.append(card);
@@ -849,7 +884,7 @@
     const list = $("weights");
     list.replaceChildren();
     if (!latest) list.append(node("p", "sub", "目前沒有量測紀錄。"));
-    for (const weight of weights) {
+    for (const weight of pageOf(weights, "weights")) {
       const entry = node("div", "entry");
       const label = node("div", "label");
       const amount = node("span", "amount");
@@ -872,7 +907,7 @@
     const list = $("visits");
     list.replaceChildren();
     if (!bird.visits.length) list.append(node("p", "panel sub", "目前沒有就醫紀錄。"));
-    for (const visit of ordered(bird.visits)) {
+    for (const visit of pageOf(ordered(bird.visits), "visits")) {
       const card = node("article", "panel visit-card");
       const heading = node("div", "row visit-head");
       const label = node("div", "label");
@@ -1054,7 +1089,7 @@
       ? bird.weights.map(weight => weight.id === editingWeightId ? { ...weight, date, grams, note } : weight)
       : [...bird.weights, { id: newId(), date, grams, note, createdAt: Date.now() }];
     const birds = data.birds.map(item => item.id === bird.id ? { ...item, weights } : item);
-    save({ ...data, birds }, weightForm, "已儲存到雲端");
+    save({ ...data, birds }, weightForm, "已儲存到雲端", editingWeightId ? null : "weights");
   });
 
   visitForm.addEventListener("submit", event => {
@@ -1079,7 +1114,7 @@
       ? bird.visits.map(visit => visit.id === editingVisitId ? { ...visit, ...schedule, ...fields } : visit)
       : [...bird.visits, { id: newId(), ...schedule, ...fields, createdAt: Date.now() }];
     const birds = data.birds.map(item => item.id === bird.id ? { ...item, visits } : item);
-    save({ ...data, birds }, visitForm, "已儲存到雲端");
+    save({ ...data, birds }, visitForm, "已儲存到雲端", editingVisitId ? null : "visits");
   });
 
   $("delete-bird").addEventListener("click", () => {
@@ -1155,12 +1190,19 @@
   $("home-appointment").addEventListener("click", () => {
     const nearest = nearestAppointment(data.birds);
     if (!nearest) { renderHomeAppointment(); return; }
-    activeBirdId = nearest.bird.id;
-    showingVisits = true;
-    render();
-    window.scrollTo(0, 0);
+    openBirdRecords(nearest.bird.id, true);
     openVisit(nearest.visit);
   });
+  for (const listId of Object.keys(recordPages)) {
+    $(listId + "-prev").addEventListener("click", () => {
+      recordPages[listId]--;
+      render();
+    });
+    $(listId + "-next").addEventListener("click", () => {
+      recordPages[listId]++;
+      render();
+    });
+  }
   setInterval(() => {
     if (readable && !$("home").hidden) renderHomeAppointment();
   }, 30_000);
